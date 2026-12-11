@@ -1,35 +1,45 @@
 #include <iostream>
+#include <string>
 #include <cstring>
-#include <unistd.h>
-#include <arpa/inet.h>
-#include <sys/socket.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "common.h"
+
+#pragma comment(lib, "Ws2_32.lib")
 
 using namespace std;
 
 
-int connect_to_server(const char* server_ip, int port) {
+SOCKET connect_to_server(const char* server_ip, int port) {
     // Create client socket (IPv4, TCP)
-    int sock_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock_fd < 0) {
+    SOCKET sock_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock_fd == INVALID_SOCKET) {
         cerr << "[Client] Failed to create socket" << endl;
-        exit(1);
+        return INVALID_SOCKET;
     }
+
     struct sockaddr_in serv_addr;
     memset(&serv_addr, 0, sizeof(serv_addr));
     serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(port);
+    serv_addr.sin_port = htons(static_cast<u_short>(port));
 
-   if (inet_pton(AF_INET, server_ip, &serv_addr.sin_addr) <= 0) {
+    if (InetPtonA(AF_INET, server_ip, &serv_addr.sin_addr) <= 0) {
         cerr << "[Client] Invalid address" << endl;
-        exit(1);
+        closesocket(sock_fd);
+        return INVALID_SOCKET;
     }
 
 
-    int status = connect(sock_fd, (struct sockaddr*)&serv_addr, sizeof(serv_addr));
-    if (status < 0) {
+    int status = connect(
+        sock_fd,
+        reinterpret_cast<struct sockaddr*>(&serv_addr),
+        static_cast<int>(sizeof(serv_addr))
+    );
+
+    if (status == SOCKET_ERROR) {
         cerr << "[Client] Connection failed" << endl;
-        exit(1);
+        closesocket(sock_fd);
+        return INVALID_SOCKET;
     }
 
     cout << "[Client] Connected to server successfully" << endl;
@@ -39,15 +49,40 @@ int connect_to_server(const char* server_ip, int port) {
 
 
 
-void send_message(int sock_fd, const string& msg) {
-    send(sock_fd, msg.c_str(), msg.length(), 0);
+void send_message(SOCKET sock_fd, const string& msg) {
+    int status = send(
+        sock_fd,
+        msg.c_str(),
+        static_cast<int>(msg.length()),
+        0
+    );
+
+    if (status == SOCKET_ERROR) {
+        cerr << "[Client] Failed to send message" << endl;
+        return;
+    }
+
     cout << "[Client Sent] : " << msg << endl;
 }
 
 int main() {
+    // Winsock must be initialized before using sockets.
+    WSADATA wsa_data;
+    int wsa_status = WSAStartup(MAKEWORD(2, 2), &wsa_data);
+
+    if (wsa_status != 0) {
+        cerr << "[Client] Failed to initialize Winsock" << endl;
+        return 1;
+    }
+
     cout << "--- Chat Client Starting ---" << endl;
 
-    int sock_fd = connect_to_server("127.0.0.1", PORT);
+    SOCKET sock_fd = connect_to_server("127.0.0.1", PORT);
+
+    if (sock_fd == INVALID_SOCKET) {
+        WSACleanup();
+        return 1;
+    }
 
     // - Only for testing
     // string message = "Hello from Client";
@@ -71,7 +106,8 @@ int main() {
 
     }
     
-    close(sock_fd);
+    closesocket(sock_fd);
+    WSACleanup();
 
     cout << "--- Client end ---" << endl;
     return 0;
