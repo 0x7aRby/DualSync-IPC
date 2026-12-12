@@ -1,33 +1,34 @@
 # DualSync-IPC
 
-> A low-level dual-engine messaging suite in C++ exploring **TCP/IP Sockets with Multithreading** and **POSIX Shared Memory with Semaphore Synchronization**.
+> A low-level dual-engine messaging suite in C++ exploring **TCP/IP Sockets with Multithreading** and **Windows Shared Memory with Semaphore Synchronization**.
 
 ---
 
 ## 📌 Project Overview
-DualSync-IPC is designed to explore and compare two fundamental Inter-Process Communication (IPC) paradigms in Unix-like operating systems:
+The project requirements call for two Inter-Process Communication (IPC) paradigms and a GUI. The current repository contains the source for System A; the System B and GUI source files are not included yet.
 
 1. **System A (Networked - Multi-threaded Sockets):** 
    * Client-Server architecture over TCP/IP (`socket`, `bind`, `listen`, `accept`, `connect`).
-   * Concurrent multi-client communication using Threads (`std::thread` / `pthreads`).
+   * Concurrent multi-client communication using C++ Threads (`std::thread`).
+   * Uses the Windows Winsock API for TCP communication.
    * Supports communication across different machines over the network.
 
-2. **System B (Local - Synchronized Shared Memory):** 
-   * Ultra-fast zero-copy local messaging using POSIX/System V Shared Memory (`shmget` / `shmat`).
-   * Process synchronization and race-condition prevention via Semaphores (`sem_wait`, `sem_post`).
+2. **System B (Local - Synchronized Shared Memory, required; source not included yet):**
+   * Local messaging using Windows shared memory (`CreateFileMapping` / `MapViewOfFile`).
+   * Process synchronization using Windows semaphores (`CreateSemaphore` / `WaitForSingleObject` / `ReleaseSemaphore`).
    * Operates between independent processes on the same machine.
 
-3. **User Interface (Simple GUI):**
-   * A clean graphical interface connecting to both messaging engines.
+3. **User Interface (Simple GUI, required; source not included yet):**
+   * A graphical interface connecting to both messaging engines.
 
 ---
 
 ## 🏗️ System Architecture & Workflow Diagram
 
 The diagram below illustrates the end-to-end dataflow and concurrency model of **System A**:
-- **Client Processes:** Independent Unix processes connecting over loopback TCP (`127.0.0.1:8080`).
+- **Client Processes:** Independent Windows processes connecting over loopback TCP (`127.0.0.1:8080`).
 - **Master Listener Thread:** Main server loop listening on port `8080`, continuously accepting new connections and assigning incremental client IDs.
-- **Worker Thread Pool:** Each connected client is immediately offloaded to a detached background worker thread (`std::thread::detach`), ensuring non-blocking concurrent communication.
+- **Worker Thread:** Each connected client is immediately offloaded to a detached background worker thread (`std::thread::detach`), ensuring non-blocking concurrent communication.
 
 <p align="center">
   <img src="docs/diagrams/system_a_workflow.png" alt="DualSync System A Architecture and Workflow Diagram" width="100%" />
@@ -37,8 +38,8 @@ The diagram below illustrates the end-to-end dataflow and concurrency model of *
 
 ## 📸 Live Demonstrations
 
-### System A: Multi-Threaded TCP Socket Chat (Terminal)
-Real-time concurrent message exchange between multiple TCP clients (`Client 1`, `Client 2`) and the multi-threaded server running on `127.0.0.1:8080`:
+### Earlier System A Demo (Linux/WSL)
+This screenshot records the earlier multi-client TCP demo. It predates the Windows conversion and is retained as historical evidence:
 
 <p align="center">
   <img src="docs/screenshots/socket_chat_demo.jpg" alt="DualSync System A Terminal Sockets Demo" width="95%" />
@@ -50,12 +51,41 @@ Real-time concurrent message exchange between multiple TCP clients (`Client 1`, 
 ```text
 DualSync-IPC/
 ├── system-a-sockets/       # Networked Chat Engine (Sockets + Threads)
-├── system-b-shm/           # Local High-Speed Chat Engine (Shared Memory + Semaphores)
-├── gui/                    # Simple Graphical Interface
 └── docs/                   # Documentation, Diagrams, and Screenshots
     ├── diagrams/           # System Workflow & Architecture Diagrams
-    └── screenshots/        # Verified Terminal & GUI Execution Logs
+    └── screenshots/        # Workflow diagram and earlier socket demo
 ```
+
+No project files or folders were added. `client.cpp` and `server.cpp` now use Windows Winsock; `common.h` contains only shared constants and needs no OS-specific changes. System B and the GUI are still required project work, but their source is not present in this repository.
+
+### Windows Build and Run
+
+Use a C++ compiler on Windows, such as Visual Studio or MinGW-w64. The Winsock library must be linked when building the programs.
+
+With Visual Studio Developer Command Prompt:
+
+```bat
+cl /EHsc system-a-sockets\client.cpp /Fe:client.exe /link Ws2_32.lib
+cl /EHsc system-a-sockets\server.cpp /Fe:server.exe /link Ws2_32.lib
+```
+
+With MinGW-w64:
+
+```powershell
+g++ system-a-sockets\client.cpp -o client.exe -lws2_32
+g++ system-a-sockets\server.cpp -o server.exe -lws2_32
+```
+
+Run `server.exe` first, then run one or more copies of `client.exe` in separate terminals. The client connects to `127.0.0.1:8080`. Type a message and press Enter; type `exit` to close the client. The server prints messages received from each client; messages are not relayed to the other clients yet. For communication between different computers, replace `127.0.0.1` in `client.cpp` with the server computer's IPv4 address and allow TCP port `8080` in Windows Firewall.
+
+The source workflow remains:
+
+```text
+Client: WSAStartup → socket → connect → send → closesocket → WSACleanup
+Server: WSAStartup → socket → bind → listen → accept → recv (repeat for each client)
+```
+
+The documentation images were created before the Windows conversion. They are not source files and were not changed; capture new screenshots on Windows when documenting the converted implementation.
 
 ---
 
