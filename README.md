@@ -1,30 +1,29 @@
 # DualSync-IPC
 
-> A low-level dual-engine messaging suite in C++ exploring **TCP/IP Sockets with Multithreading** and **POSIX Shared Memory with Semaphore Synchronization**.
+> A C++ operating systems project exploring networked and local chat.
+
+[Course brief (PDF)](docs/Operating%20Systems_Project_Fall%202026-2027.pdf) · [مراجعة المتطلبات بالعربي](docs/requirements-review.ar.md) · [فهرس الإنجاز](docs/requirements-review.ar.md#checklist)
 
 ---
 
 ## 📌 Project Overview
-DualSync-IPC is designed to explore and compare two fundamental Inter-Process Communication (IPC) paradigms in Unix-like operating systems:
 
-1. **System A (Networked - Multi-threaded Sockets):** 
-   * Client-Server architecture over TCP/IP (`socket`, `bind`, `listen`, `accept`, `connect`).
-   * Concurrent multi-client communication using Threads (`std::thread` / `pthreads`).
-   * Supports communication across different machines over the network.
+1. **System A (TCP sockets and multithreading)**
+   * The Linux server accepts multiple clients and starts one worker thread per connection.
+   * Clients send messages to the server, which prints them. Message forwarding and client-side receiving are pending.
+   * The client currently connects to `127.0.0.1:8080`. Chat across machines still needs a reachable server address and a two-machine test.
 
-2. **System B (Local - Synchronized Shared Memory):** 
-   * Ultra-fast zero-copy local messaging using POSIX/System V Shared Memory (`shmget` / `shmat`).
-   * Process synchronization and race-condition prevention via Semaphores (`sem_wait`, `sem_post`).
-   * Operates between independent processes on the same machine.
+2. **System B (shared memory and synchronization)**
+   * The planned local chat will use shared memory and synchronization between processes. This system is still pending.
 
-3. **User Interface (Simple GUI):**
-   * A clean graphical interface connecting to both messaging engines.
+3. **Qt interface**
+   * The window supports a username, mode selection and a local message history. Neither mode is connected to a messaging engine yet.
 
 ---
 
 ## 🏗️ System Architecture & Workflow Diagram
 
-The diagram below illustrates the end-to-end dataflow and concurrency model of **System A**:
+The diagram shows how **System A** handles concurrent connections. In the current code, the client handles `exit` locally and the server detects the closed connection.
 - **Client Processes:** Independent Unix processes connecting over loopback TCP (`127.0.0.1:8080`).
 - **Master Listener Thread:** Main server loop listening on port `8080`, continuously accepting new connections and assigning incremental client IDs.
 - **Worker Thread per Client:** Each accepted connection is handled by its own detached `std::thread`. Socket reads are blocking within that worker, while the main thread continues accepting other clients.
@@ -51,7 +50,7 @@ In the current Linux implementation:
 
 ## 📸 Live Demonstrations
 
-### System A: Multi-Threaded TCP Socket Chat (Terminal)
+### System A terminal demo
 Multiple TCP clients (`Client 1`, `Client 2`) concurrently send messages to the multi-threaded server running on `127.0.0.1:8080`:
 
 <p align="center">
@@ -63,12 +62,13 @@ Multiple TCP clients (`Client 1`, `Client 2`) concurrently send messages to the 
 ## 📂 Project Architecture
 ```text
 DualSync-IPC/
-├── system-a-sockets/       # Networked Chat Engine (Sockets + Threads)
-├── system-b-shm/           # Local High-Speed Chat Engine (Shared Memory + Semaphores)
-├── gui/                    # Simple Graphical Interface
-└── docs/                   # Documentation, Diagrams, and Screenshots
-    ├── diagrams/           # System Workflow & Architecture Diagrams
-    └── screenshots/        # Verified Terminal & GUI Execution Logs
+├── system-a-sockets/       # Linux TCP server and client
+├── gui/                    # Qt Widgets interface
+└── docs/
+    ├── Operating Systems_Project_Fall 2026-2027.pdf
+    ├── requirements-review.ar.md  # Arabic review and checklist
+    ├── diagrams/                  # Architecture and socket lifecycles
+    └── screenshots/               # Terminal demo and GUI test captures
 ```
 
 ---
