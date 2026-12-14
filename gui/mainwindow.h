@@ -1,8 +1,9 @@
-
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <atomic>
+#include <thread>
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -25,9 +26,16 @@ private:
     Ui::MainWindow *ui;
 
     QLineEdit *usernameInput;
+    QLineEdit *serverIpInput;
     QPushButton *connectButton;
     QPushButton *disconnectButton;
+
+    int sockFd = -1;
+    std::atomic<bool> socketRunning{false};
+    std::thread recvThread;
+
+    void stopSocket();
+    void resetUiDisconnected();
 };
 
 #endif
-

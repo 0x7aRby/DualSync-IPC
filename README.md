@@ -9,9 +9,9 @@
 ## 📌 Project Overview
 
 1. **System A (TCP sockets and multithreading)**
-   * The Linux server accepts multiple clients and starts one worker thread per connection.
-   * Clients send messages to the server, which prints them. Message forwarding and client-side receiving are pending.
-   * The client currently connects to `127.0.0.1:8080`. Chat across machines still needs a reachable server address and a two-machine test.
+   * The Linux server accepts multiple clients and starts one worker thread per connection. Each received message is broadcast to all other connected clients.
+   * Each client runs a receive thread while reading input, so users can send messages to each other.
+   * The client asks for the server address (default `127.0.0.1:8080`). Chat across two different machines has not been tested yet.
 
 2. **System B (shared memory and synchronization)**
    * The planned local chat will use shared memory and synchronization between processes. This system is still pending.
@@ -24,9 +24,9 @@
 ## 🏗️ System Architecture & Workflow Diagram
 
 The diagram shows how **System A** handles concurrent connections. In the current code, the client handles `exit` locally and the server detects the closed connection.
-- **Client Processes:** Independent Unix processes connecting over loopback TCP (`127.0.0.1:8080`).
-- **Master Listener Thread:** Main server loop listening on port `8080`, continuously accepting new connections and assigning incremental client IDs.
-- **Worker Thread per Client:** Each accepted connection is handled by its own detached `std::thread`. Socket reads are blocking within that worker, while the main thread continues accepting other clients.
+- **Client Processes:** Independent Unix processes connecting over loopback TCP (`127.0.0.1:8080`) or another reachable server address.
+- **Master Listener Thread:** Main server loop listening on port `8080`, continuously accepting new connections and adding each client socket to a mutex-protected list.
+- **Worker Thread per Client:** Each accepted connection is handled by its own detached `std::thread` that reads incoming data and broadcasts it to the other connected clients, while the main thread continues accepting new clients.
 
 <p align="center">
   <img src="docs/diagrams/system_a_workflow.png" alt="DualSync System A Architecture and Workflow Diagram" width="100%" />
@@ -42,9 +42,9 @@ This reference diagram compares connection-oriented TCP streams with UDP datagra
 
 In the current Linux implementation:
 
-- **Server:** `socket` → `bind` → `listen` → `accept`; each accepted client gets a worker thread that receives and prints data using `read`, then calls `close` when the client disconnects.
-- **Client:** `socket` → `connect` → `send` → `close`.
-- The TCP diagram uses `recv` for receiving; this implementation uses POSIX `read` on the connected socket. The diagram illustrates two-way communication, while the current code sends messages from clients to the server only. Relaying messages between clients is still required for a full chat. UDP is not implemented.
+- **Server:** `socket` → `bind` → `listen` → `accept`; each accepted client gets a worker thread that reads data and broadcasts it to the other clients, then removes the socket and calls `close` when the client disconnects.
+- **Client:** `socket` → `connect`; a receive thread reads incoming messages while the main thread sends input to the server.
+- The TCP diagram uses `recv` for receiving; this implementation uses POSIX `read` on the connected socket. UDP is not implemented. Known issue: the client input loop does not check for end-of-input and may keep sending on EOF.
 
 ---
 
@@ -66,6 +66,7 @@ DualSync-IPC/
 ├── gui/                    # Qt Widgets interface
 └── docs/
     ├── Operating Systems_Project_Fall 2026-2027.pdf
+    ├── REQUIREMENTS_AND_GAP_ANALYSIS.md  # English requirements audit and gap list
     ├── requirements-review.ar.md  # Arabic review and checklist
     ├── diagrams/                  # Architecture and socket lifecycles
     └── screenshots/               # Terminal demo and GUI test captures

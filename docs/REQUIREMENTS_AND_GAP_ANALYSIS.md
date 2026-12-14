@@ -46,10 +46,12 @@
 ### 2.2 Core Functional Requirement: *"Implement two chat systems (i.e. users can send messages to each other)"*
 - **"two chat systems"**: Two complete, runnable IPC communication engines are required (System A and System B). Currently only System A has a partial prototype; `system-b-shm/` does not exist yet.
 - **"users can send messages to each other"**: This explicitly means **bidirectional user-to-user messaging** (User 1 sends a message and User 2 receives/sees it, and vice versa).
-  - **Current Gap in `system-a-sockets/`:**
-    - `server.cpp` (`handle_client`) reads bytes from each `client_fd` and prints `[ Client X] : <msg>` to the **server terminal only**. It does **not** store connected client sockets or broadcast/relay messages to other clients.
-    - `client.cpp` runs a blocking `getline(cin, message)` -> `send(...)` loop and **never** calls `read()`/`recv()`, so a client cannot receive any messages from other users.
-    - Even `README.md` notes: *"the current code sends messages from clients to the server only. Relaying messages between clients is still required for a full chat."*
+  - **Resolved for System A (verified 2026-12-14, commit `87ed558`):** `server.cpp` now keeps a `std::vector<int> clients` guarded by `std::mutex` and broadcasts every received message to all other connected sockets. `client.cpp` starts a detached `receive_loop` thread that prints incoming messages while the main loop reads input. In a local two-client test, `bob` sent `hello from bob` and it appeared in `alice`'s terminal without Alice typing anything.
+  - **Remaining issues found in the same test/code review (System A):**
+    - `client.cpp` never checks the return value of `getline(cin, msg)`; on `Ctrl+D`/closed stdin the loop re-sends at full speed. Verified: 79,714 messages reached the server in ~2 seconds — must be fixed.
+    - No message framing/length prefix: TCP `read()` can split or coalesce messages.
+    - `send()` is called without `MSG_NOSIGNAL` and `SIGPIPE` is not ignored; a broadcast to a just-disconnected client can terminate the server.
+    - No `SO_REUSEADDR`, no validation of invalid IP in `inet_pton`, and no username tracking on the server.
 
 ---
 
@@ -58,9 +60,9 @@
 
 | Technical Element | Current Implementation | What Is Missing / Needs Fix |
 |---|---|---|
-| **TCP Sockets** | `server.cpp` uses `socket()`, `bind()`, `listen()`, `accept()`, `read()`, `close()`. `client.cpp` uses `socket()`, `inet_pton()`, `connect()`, `send()`, `close()`. | Add `setsockopt(SO_REUSEADDR)` on server to prevent `"Port 8080 is already in use"` on restart. |
-| **Multithreading** | `server.cpp` spawns `std::thread(handle_client, client_fd, client_counter).detach()` per client. | 1) Server needs a thread-safe client registry (`std::vector<int>` + `std::mutex`) to broadcast messages.<br>2) `client.cpp` needs a dedicated **receive thread** (`std::thread`) alongside the send loop so sending and receiving run concurrently. |
-| **Same-machine & Different-machines over network** | `server.cpp` binds to `INADDR_ANY` (good — accepts LAN connections). **HOWEVER**, `client.cpp` hardcodes `"127.0.0.1"` (`connect_to_server("127.0.0.1", PORT)`). | Make server IP (and optionally port) configurable at runtime (CLI argument / prompt and GUI input field) instead of hardcoding `127.0.0.1`. Test between two machines/VMs/WSL+Windows over the network and capture screenshots. |
+| **TCP Sockets** | `server.cpp` uses `socket()`, `bind()`, `listen()`, `accept()`, `read()`, `send()`, `close()`. `client.cpp` uses `socket()`, `connect()`, `send()`, `read()`, `close()`. | Add `setsockopt(SO_REUSEADDR)` on server to prevent `"Bind failed (port busy)"` on restart. Handle `SIGPIPE`/use `MSG_NOSIGNAL`. Add message framing. |
+| **Multithreading** | `server.cpp` spawns `std::thread(handle_client, client_fd).detach()` per client and uses a mutex-protected `clients` vector for broadcast. `client.cpp` runs a dedicated `receive_loop` thread alongside the send loop. | Working. Fix the client input loop so it exits cleanly on EOF (`getline` return check) instead of flooding the server. |
+| **Same-machine & Different-machines over network** | `server.cpp` binds to `INADDR_ANY`; `client.cpp` prompts for `Server IP (Enter = 127.0.0.1)`. | Add an IP/port field to the GUI. Test between two machines/VMs/WSL+Windows over the network and capture screenshots. |
 
 ---
 
@@ -123,10 +125,11 @@
 3. **System A — Sockets & Multithreading**
    - [✅] TCP Socket Server (`socket`, `bind`, `listen`, `accept`) & multi-threaded `handle_client` (`system-a-sockets/server.cpp`)
    - [✅] TCP Socket Client connection & sending (`system-a-sockets/client.cpp`)
-   - [❌] Server-side message broadcast/relay (`std::mutex` + active client list) so users chat **with each other**
-   - [❌] Client-side receive thread so clients read incoming messages concurrently
-   - [❌] Configurable Server IP/Port (remove hardcoded `"127.0.0.1"`) to support **different machines over network**
-   - [⚠️] Add `SO_REUSEADDR` & clean username message format
+   - [✅] Server-side message broadcast/relay (`std::mutex` + active client list) so users chat **with each other** (verified locally)
+   - [✅] Client-side receive thread so clients read incoming messages concurrently
+   - [🟡] Configurable Server IP (prompt added; GUI field and two-machine network test still missing)
+   - [❌] Fix client EOF infinite send loop (`getline` return value unchecked — verified 79,714 msgs in ~2s)
+   - [❌] Message framing, `SIGPIPE`/`MSG_NOSIGNAL` handling, `SO_REUSEADDR`
 
 4. **System B — Shared Memory & Synchronization**
    - [❌] Create `system-b-shm/` directory and implementation
