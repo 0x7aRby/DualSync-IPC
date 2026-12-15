@@ -47,11 +47,12 @@
 - **"two chat systems"**: Both communication engines are now implemented and integrated into the Qt GUI (`system-a-sockets/` and `system-b-shm/`).
 - **"users can send messages to each other"**: This explicitly means **bidirectional user-to-user messaging** (User 1 sends a message and User 2 receives/sees it, and vice versa).
   - **Resolved for System A (verified 2026-12-14, commit `87ed558`):** `server.cpp` now keeps a `std::vector<int> clients` guarded by `std::mutex` and broadcasts every received message to all other connected sockets. `client.cpp` starts a detached `receive_loop` thread that prints incoming messages while the main loop reads input. In a local two-client test, `bob` sent `hello from bob` and it appeared in `alice`'s terminal without Alice typing anything.
-  - **Remaining issues found in the same test/code review (System A):**
-    - `client.cpp` never checks the return value of `getline(cin, msg)`; on `Ctrl+D`/closed stdin the loop re-sends at full speed. Verified: 79,714 messages reached the server in ~2 seconds — must be fixed.
-    - No message framing/length prefix: TCP `read()` can split or coalesce messages.
-    - `send()` is called without `MSG_NOSIGNAL` and `SIGPIPE` is not ignored; a broadcast to a just-disconnected client can terminate the server.
-    - No `SO_REUSEADDR`, no validation of invalid IP in `inet_pton`, and no username tracking on the server.
+  - **Hardening applied (verified 2026-12-15, `g++ -std=c++17 -pthread -Wall -Wextra` clean):**
+    - Client input loop now checks `getline` and stops on EOF; verified the server logged 3 lines instead of the earlier 79,714 flood.
+    - Messages use newline-delimited framing with partial-read reassembly in server, CLI client and GUI; verified a burst of 5 messages arrived intact and in order.
+    - `SIGPIPE` is ignored in server, client and GUI and all sends use `MSG_NOSIGNAL`; verified the server stayed alive after a client was killed mid-broadcast.
+    - `SO_REUSEADDR` is set on the server socket; verified immediate restart works while connections remain in `TIME_WAIT`.
+    - `inet_pton` result is validated (invalid IP is rejected with a clear message).
 
 ---
 
@@ -60,8 +61,8 @@
 
 | Technical Element | Current Implementation | What Is Missing / Needs Fix |
 |---|---|---|
-| **TCP Sockets** | `server.cpp` uses `socket()`, `bind()`, `listen()`, `accept()`, `read()`, `send()`, `close()`. `client.cpp` uses `socket()`, `connect()`, `send()`, `read()`, `close()`. | Add `setsockopt(SO_REUSEADDR)` on server to prevent `"Bind failed (port busy)"` on restart. Handle `SIGPIPE`/use `MSG_NOSIGNAL`. Add message framing. |
-| **Multithreading** | `server.cpp` spawns `std::thread(handle_client, client_fd).detach()` per client and uses a mutex-protected `clients` vector for broadcast. `client.cpp` runs a dedicated `receive_loop` thread alongside the send loop. | Working. Fix the client input loop so it exits cleanly on EOF (`getline` return check) instead of flooding the server. |
+| **TCP Sockets** | `server.cpp` uses `socket()` (+`SO_REUSEADDR`), `bind()`, `listen()`, `accept()`, `read()`, `send(..., MSG_NOSIGNAL)`, `close()`; newline-delimited framing reassembles lines. `client.cpp` uses `socket()`, `inet_pton()` (validated), `connect()`, `send(..., MSG_NOSIGNAL)`, framed `read()`, `close()`. | Complete. |
+| **Multithreading** | `server.cpp` spawns `std::thread(handle_client, client_fd).detach()` per client and uses a mutex-protected `clients` vector for broadcast. `client.cpp` runs a dedicated `receive_loop` thread alongside the send loop; input loop stops cleanly on EOF. | Complete. |
 | **Same-machine & Different-machines over network** | `server.cpp` binds to `INADDR_ANY`; `client.cpp` prompts for `Server IP (Enter = 127.0.0.1)`; `gui/mainwindow.cpp` includes `serverIpInput` (default `127.0.0.1`). | Test between two different physical/virtual machines over the network and capture screenshots. |
 
 ---
@@ -72,8 +73,8 @@
 | Technical Element | Current Implementation | What Is Missing / Needs Fix |
 |---|---|---|
 | **Shared Memory** | Implemented in `system-b-shm/shm_common.h` and `system-b-shm/shm_chat.cpp` using POSIX `shm_open`, `ftruncate`, `mmap`, and a 64-slot ring buffer (`ChatMemory` with `sender_pid`). | Complete (verified locally in CLI and GUI). |
-| **Synchronization (Semaphores)** | Implemented using POSIX named semaphore (`sem_open("/dualsync_sem", ...)`, `sem_wait`, `sem_post`, `sem_close`) guarding every read/write on `ChatMemory`. | Complete. |
-| **Two-way local chat** | Multiple processes/GUI windows on the same machine read and write concurrently without race conditions (`munmap`, `close`, `sem_close` on exit). | Complete. |
+| **Synchronization (Semaphores)** | Implemented using POSIX named semaphore (`sem_open("/dualsync_sem", ...)`, `sem_timedwait`/`sem_post` helpers in `shm_common.h`) guarding every read/write on `ChatMemory`. A stale lock left by a dead process is recovered after a 3-second timeout instead of blocking forever. | Complete (verified stale-lock recovery). |
+| **Two-way local chat** | Multiple processes/GUI windows on the same machine read and write concurrently without race conditions. `active_users` tracks attached processes; the last one out unlinks the shared memory and semaphore (`shm_unlink`/`sem_unlink`). Verified two-way exchange between two CLI processes and a clean `/dev/shm`. | Complete (GUI two-window capture pending). |
 
 ---
 
@@ -87,7 +88,7 @@
     - `usernameInput`, `serverIpInput` (enabled for `"Socket"` mode), `connectButton`, `disconnectButton`, `connectionStatusLabel`.
     - `chatDisplay` (`QTextEdit`, read-only), `messageInput` (`QLineEdit`), `sendButton` (`QPushButton`).
     - **Socket mode wired:** Connects via POSIX TCP (`::socket`, `::connect`, `::send`, `::read`) with `recvThread` updating `chatDisplay` via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`.
-    - **Shared Memory mode wired:** Connects via POSIX `shm_open`, `mmap`, and `sem_open`/`sem_wait`/`sem_post` (`system-b-shm/shm_common.h`) with `shmThread` updating `chatDisplay` via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`.
+    - **Shared Memory mode wired:** Connects via POSIX `shm_open`, `mmap`, and `sem_open`/`sem_timedwait`/`sem_post` (`system-b-shm/shm_common.h`) with `shmThread` updating `chatDisplay` via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`; disconnect releases the attach count and cleans up when last.
 - **Remaining UI Note (Optional):**
   - `modeLabel` (`150` px width) slightly clips `"Communication Method"`; widening to `165` px is optional.
 
@@ -127,12 +128,13 @@
    - [✅] Server-side message broadcast/relay (`std::mutex` + active client list) so users chat **with each other** (verified locally)
    - [✅] Client-side receive thread so clients read incoming messages concurrently
    - [🟡] Configurable Server IP (added to CLI & GUI; two-machine network test pending)
-   - [❌] Optional CLI fix: client EOF `getline` check in `system-a-sockets/client.cpp` (`GUI` unaffected)
+   - [✅] Client input loop exits cleanly on EOF (verified: no flood, server logged 3 lines)
+   - [✅] Newline-delimited framing, `SIGPIPE`/`MSG_NOSIGNAL` handling, `SO_REUSEADDR`, IP validation (verified)
 
 4. **System B — Shared Memory & Synchronization**
    - [✅] `system-b-shm/` directory and implementation (`shm_common.h`, `shm_chat.cpp`)
    - [✅] Shared Memory segment (`shm_open`, `ftruncate`, `mmap`) for message exchange on the same machine
-   - [✅] Synchronization via POSIX Semaphores (`sem_open`, `sem_wait`, `sem_post`) preventing race conditions
+   - [✅] Synchronization via POSIX Semaphores (`sem_open`, `sem_timedwait`/`sem_post`) with stale-lock recovery and cleanup on last exit (`shm_unlink`/`sem_unlink`)
    - [✅] Bidirectional local chat verified in CLI and GUI + clean `munmap`/`close`/`sem_close` teardown
 
 5. **Simple Graphical User Interface (GUI)**

@@ -15,7 +15,7 @@
 
 2. **System B (shared memory and synchronization)**
    * Implemented in `system-b-shm/` (`shm_common.h`, `shm_chat.cpp`) using POSIX Shared Memory (`shm_open`, `ftruncate`, `mmap`) with a 64-slot ring buffer (`ChatMemory`) tagged by `sender_pid`.
-   * Process synchronization via POSIX named Semaphore (`sem_open`, `sem_wait`, `sem_post`) protects the critical section against race conditions across local processes.
+   * Process synchronization via POSIX named Semaphore (`sem_open`, `sem_timedwait`, `sem_post`) protects the critical section across local processes, recovers a stale lock if the owner dies, and cleans up `/dev/shm` objects when the last user disconnects.
 
 3. **Qt interface**
    * Built with Qt6 Widgets (`gui/OS_Chat_System`) supporting both **Socket** (with Server IP input) and **Shared Memory** modes, live background receiver threads bridged via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, and clean disconnect handling.
@@ -45,7 +45,7 @@ In the current Linux implementation:
 
 - **Server:** `socket` → `bind` → `listen` → `accept`; each accepted client gets a worker thread that reads data and broadcasts it to the other clients, then removes the socket and calls `close` when the client disconnects.
 - **Client:** `socket` → `connect`; a receive thread reads incoming messages while the main thread sends input to the server.
-- The TCP diagram uses `recv` for receiving; this implementation uses POSIX `read` on the connected socket. UDP is not implemented. Known issue: the client input loop does not check for end-of-input and may keep sending on EOF.
+- The TCP diagram uses `recv` for receiving; this implementation uses POSIX `read` on the connected socket. UDP is not implemented. Messages are newline-delimited so partial reads never split or merge messages; `SIGPIPE` is ignored and sends use `MSG_NOSIGNAL`, and the server sets `SO_REUSEADDR` for quick restarts.
 
 ---
 

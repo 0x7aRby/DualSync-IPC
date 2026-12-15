@@ -11,6 +11,8 @@
 
 #include <cstring>
 #include <cstdio>
+#include <csignal>
+#include <string>
 #include <chrono>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -47,8 +49,8 @@ MainWindow::MainWindow(QWidget *parent)
     QWidget *central = ui->centralwidget;
 
     ui->titleLabel->setGeometry(20, 15, 400, 40);
-    ui->modeLabel->setGeometry(40, 65, 175, 30);
-    ui->communicationModeComboBox->setGeometry(220, 65, 180, 32);
+    ui->modeLabel->setGeometry(20, 65, 175, 30);
+    ui->communicationModeComboBox->setGeometry(205, 65, 180, 32);
     ui->connectionStatusLabel->setGeometry(600, 65, 180, 30);
 
     usernameInput = new QLineEdit(central);
@@ -145,6 +147,7 @@ MainWindow::MainWindow(QWidget *parent)
 
             recvThread = std::thread([this, fd]() {
                 char buffer[1024];
+                std::string pending;
                 while (socketRunning) {
                     memset(buffer, 0, sizeof(buffer));
                     int bytes = ::read(fd, buffer, sizeof(buffer) - 1);
@@ -159,10 +162,21 @@ MainWindow::MainWindow(QWidget *parent)
                         break;
                     }
 
-                    QString incoming = QString::fromUtf8(buffer, bytes);
-                    QMetaObject::invokeMethod(this, [this, incoming]() {
-                        appendIncomingMessage(incoming);
-                    }, Qt::QueuedConnection);
+                    // Newline-delimited framing: show only complete messages.
+                    pending.append(buffer, bytes);
+                    size_t pos;
+                    while ((pos = pending.find('\n')) != std::string::npos) {
+                        std::string line = pending.substr(0, pos);
+                        pending.erase(0, pos + 1);
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (line.empty()) continue;
+
+                        QString incoming = QString::fromUtf8(line.data(), (int)line.size());
+                        QMetaObject::invokeMethod(this, [this, incoming]() {
+                            appendIncomingMessage(incoming);
+                        }, Qt::QueuedConnection);
+                    }
+                    if (pending.size() > 4096) pending.clear();
                 }
             });
         } else {
@@ -173,7 +187,11 @@ MainWindow::MainWindow(QWidget *parent)
                 return;
             }
 
-            sem_wait(sem);
+            if (!sem_lock(sem)) {
+                sem_close(sem);
+                QMessageBox::critical(this, "Error", "Failed to lock semaphore.");
+                return;
+            }
 
             bool created = false;
             int fd = shm_open(SHM_NAME, O_CREAT | O_EXCL | O_RDWR, 0666);
@@ -182,10 +200,21 @@ MainWindow::MainWindow(QWidget *parent)
                 ftruncate(fd, sizeof(ChatMemory));
             } else {
                 fd = shm_open(SHM_NAME, O_RDWR, 0666);
+                // Ignore a stale segment left by an older build/layout.
+                struct stat st{};
+                if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size != (off_t)sizeof(ChatMemory)) {
+                    ::close(fd);
+                    shm_unlink(SHM_NAME);
+                    fd = shm_open(SHM_NAME, O_CREAT | O_EXCL | O_RDWR, 0666);
+                    if (fd >= 0) {
+                        created = true;
+                        ftruncate(fd, sizeof(ChatMemory));
+                    }
+                }
             }
 
             if (fd < 0) {
-                sem_post(sem);
+                sem_unlock(sem);
                 sem_close(sem);
                 QMessageBox::critical(this, "Error", "Failed to open shared memory.");
                 return;
@@ -194,7 +223,7 @@ MainWindow::MainWindow(QWidget *parent)
             ChatMemory *ptr = (ChatMemory*)mmap(nullptr, sizeof(ChatMemory),
                                                 PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             if (ptr == MAP_FAILED) {
-                sem_post(sem);
+                sem_unlock(sem);
                 ::close(fd);
                 sem_close(sem);
                 QMessageBox::critical(this, "Error", "Failed to map shared memory.");
@@ -205,8 +234,9 @@ MainWindow::MainWindow(QWidget *parent)
                 memset(ptr, 0, sizeof(ChatMemory));
             }
 
+            ptr->active_users++;
             int lastSeen = ptr->count;
-            sem_post(sem);
+            sem_unlock(sem);
 
             shmFd = fd;
             shmPtr = ptr;
@@ -221,18 +251,24 @@ MainWindow::MainWindow(QWidget *parent)
             pid_t myPid = ::getpid();
             shmThread = std::thread([this, lastSeen, myPid]() mutable {
                 while (shmRunning) {
-                    sem_wait(shmSem);
-                    while (lastSeen < shmPtr->count) {
-                        int idx = lastSeen % MAX_MESSAGES;
-                        if (shmPtr->messages[idx].sender_pid != myPid) {
-                            QString incoming = QString::fromUtf8(shmPtr->messages[idx].text);
-                            QMetaObject::invokeMethod(this, [this, incoming]() {
-                                appendIncomingMessage(incoming);
-                            }, Qt::QueuedConnection);
+                    QStringList incoming;
+                    if (sem_lock(shmSem)) {
+                        if (shmPtr->count - lastSeen > MAX_MESSAGES)
+                            lastSeen = shmPtr->count - MAX_MESSAGES;
+                        while (lastSeen < shmPtr->count) {
+                            int idx = lastSeen % MAX_MESSAGES;
+                            if (shmPtr->messages[idx].sender_pid != myPid) {
+                                incoming << QString::fromUtf8(shmPtr->messages[idx].text);
+                            }
+                            lastSeen++;
                         }
-                        lastSeen++;
+                        sem_unlock(shmSem);
                     }
-                    sem_post(shmSem);
+                    for (const QString &msg : incoming) {
+                        QMetaObject::invokeMethod(this, [this, msg]() {
+                            appendIncomingMessage(msg);
+                        }, Qt::QueuedConnection);
+                    }
 
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
@@ -271,14 +307,10 @@ MainWindow::MainWindow(QWidget *parent)
         QByteArray payload = (username + ": " + message).toUtf8();
 
         if (sockFd >= 0) {
-            ::send(sockFd, payload.constData(), payload.size(), 0);
+            payload.append('\n'); // newline-delimited framing
+            ::send(sockFd, payload.constData(), payload.size(), MSG_NOSIGNAL);
         } else if (shmPtr) {
-            sem_wait(shmSem);
-            int idx = shmPtr->count % MAX_MESSAGES;
-            shmPtr->messages[idx].sender_pid = ::getpid();
-            snprintf(shmPtr->messages[idx].text, MSG_SIZE, "%s", payload.constData());
-            shmPtr->count++;
-            sem_post(shmSem);
+            shm_publish(shmPtr, shmSem, ::getpid(), payload.constData());
         }
 
         QString time = QDateTime::currentDateTime().toString("hh:mm");
@@ -323,6 +355,15 @@ void MainWindow::stopSharedMemory()
     shmRunning = false;
     if (shmThread.joinable()) {
         shmThread.join();
+    }
+    if (shmPtr && shmSem && sem_lock(shmSem)) {
+        if (shmPtr->active_users > 0) shmPtr->active_users--;
+        bool last = (shmPtr->active_users == 0);
+        if (last) {
+            shm_unlink(SHM_NAME);
+            sem_unlink(SEM_NAME);
+        }
+        sem_unlock(shmSem);
     }
     if (shmPtr) {
         munmap(shmPtr, sizeof(ChatMemory));
