@@ -9,15 +9,16 @@
 ## 📌 Project Overview
 
 1. **System A (TCP sockets and multithreading)**
-   * The Linux server accepts multiple clients and starts one worker thread per connection. Each received message is broadcast to all other connected clients.
-   * Each client runs a receive thread while reading input, so users can send messages to each other.
-   * The client asks for the server address (default `127.0.0.1:8080`). Chat across two different machines has not been tested yet.
+   * The Linux server accepts multiple clients (`INADDR_ANY:8080`) and starts one worker thread per connection. Each received message is broadcast to all other connected clients under `std::mutex`.
+   * Clients support a configurable Server IP (default `127.0.0.1`) and run a background receive thread so users can send messages to each other concurrently.
+   * Tested locally via CLI and Qt GUI; cross-machine LAN test pending.
 
 2. **System B (shared memory and synchronization)**
-   * The planned local chat will use shared memory and synchronization between processes. This system is still pending.
+   * Implemented in `system-b-shm/` (`shm_common.h`, `shm_chat.cpp`) using POSIX Shared Memory (`shm_open`, `ftruncate`, `mmap`) with a 64-slot ring buffer (`ChatMemory`) tagged by `sender_pid`.
+   * Process synchronization via POSIX named Semaphore (`sem_open`, `sem_wait`, `sem_post`) protects the critical section against race conditions across local processes.
 
 3. **Qt interface**
-   * The window supports a username, mode selection and a local message history. Neither mode is connected to a messaging engine yet.
+   * Built with Qt6 Widgets (`gui/OS_Chat_System`) supporting both **Socket** (with Server IP input) and **Shared Memory** modes, live background receiver threads bridged via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, and clean disconnect handling.
 
 ---
 
@@ -62,8 +63,9 @@ Multiple TCP clients (`Client 1`, `Client 2`) concurrently send messages to the 
 ## 📂 Project Architecture
 ```text
 DualSync-IPC/
-├── system-a-sockets/       # Linux TCP server and client
-├── gui/                    # Qt Widgets interface
+├── system-a-sockets/       # Networked Chat Engine (TCP Sockets + std::thread)
+├── system-b-shm/           # Local Chat Engine (POSIX Shared Memory + Semaphores)
+├── gui/                    # Qt6 Widgets Graphical Interface (Socket & SHM modes)
 └── docs/
     ├── Operating Systems_Project_Fall 2026-2027.pdf
     ├── REQUIREMENTS_AND_GAP_ANALYSIS.md  # English requirements audit and gap list
@@ -74,13 +76,34 @@ DualSync-IPC/
 
 ---
 
+## 🛠️ Build & Run (Ubuntu / WSL)
+
+```bash
+# 1) System A (Sockets + Multithreading)
+g++ -std=c++17 -pthread system-a-sockets/server.cpp -o system-a-sockets/server.out
+g++ -std=c++17 -pthread system-a-sockets/client.cpp -o system-a-sockets/client.out
+
+# 2) System B (Shared Memory + Semaphores)
+g++ -std=c++17 -pthread system-b-shm/shm_chat.cpp -o system-b-shm/shm_chat.out -lrt
+
+# 3) Qt6 GUI (connects to both Socket and Shared Memory)
+cmake -B gui/build -S gui
+cmake --build gui/build -j
+```
+
+**Running:**
+- **Socket mode (GUI or CLI):** Start `./system-a-sockets/server.out`, then launch `./gui/build/OS_Chat_System` (or `./system-a-sockets/client.out`) in two windows, select `Socket`, enter the Server IP (`127.0.0.1` locally or LAN IP across machines), and click **Connect**.
+- **Shared Memory mode (GUI or CLI):** Launch two instances of `./gui/build/OS_Chat_System` (or `./system-b-shm/shm_chat.out`) on the same machine, select `Shared Memory`, and click **Connect**.
+
+---
+
 ## 🎓 Academic Context
 * **Institution:** Egyptian E-Learning University (EELU) - Faculty of Computers & IT
 * **Course:** Operating Systems (Fall 2026–2027)
 * **Supervised by:** Dr. Wafaa Samy & Eng. Dyaa Elden Yahya
-* **Project Team:**
-  1. Ahmed Harby Makawy (Team Leader - Core Architecture)
-  2. Andro Emil Nasry
-  3. Ahmed Ali Ahmed
-  4. Ahmed Saber Ahmed
-  5. Fatma Ahmed Mohamed
+* **Project Team & Contributions:**
+  1. **Ahmed Harby Makawy** — *Team Leader - Core Architecture & System A (Sockets & Multithreading)*
+  2. **Ahmed Ali Ahmed** — *System A (Sockets & Multithreading)*
+  3. **Andro Emil Nasry** — *System B (Shared Memory & Semaphores)*
+  4. **Ahmed Saber Ahmed** — *System B (Shared Memory & Semaphores)*
+  5. **Fatma Ahmed Mohamed** — *Graphical User Interface (Qt6 GUI)*

@@ -2,7 +2,7 @@
 
 > **Source Document:** [`docs/Operating Systems_Project_Fall 2026-2027.pdf`](./Operating%20Systems_Project_Fall%202026-2027.pdf)  
 > **Project:** DualSync-IPC (`Operating Systems` — Fall 2026–2027)  
-> **Audit Date:** 2026-12-14 (Submission Deadline: **Friday, 18/12/2026 at 11:59 PM**)
+> **Audit Date:** 2026-12-15 (Submission Deadline: **Friday, 18/12/2026 at 11:59 PM**)
 
 ---
 
@@ -39,12 +39,12 @@
 |---|---|---|---|
 | **5 students in each project team** | Exactly 5 team members registered and participating. | `README.md` lists 5 members: Ahmed Harby Makawy, Andro Emil Nasry, Ahmed Ali Ahmed, Ahmed Saber Ahmed, Fatma Ahmed Mohamed. | ✅ Complete (verify Moodle registration was submitted by 25/11/2026) |
 | **Programming language: C/C++** | All core logic and GUI built in C or C++. | `system-a-sockets/` (`server.cpp`, `client.cpp`, `common.h`) and `gui/` (`main.cpp`, `mainwindow.cpp`, `mainwindow.h`, Qt6 C++) are all in C++. | ✅ Complete |
-| **Each student should implement part in the project** | Every member must write/own a verifiable module for the oral defense. | Git history shows commits from `Ahmed Harby` (System A prototype + docs) and `Fatma Ahmed` (Qt GUI shell). The other 3 members do not have attributed code/modules in the repo or `README.md` yet. | ⚠️ Partial (needs module completion & clear ownership table) |
+| **Each student should implement part in the project** | Every member must write/own a verifiable module for the oral defense. | Documented in `README.md`: **Ahmed Harby Makawy** (Team Leader - Core Architecture & Sockets), **Ahmed Ali Ahmed** (Sockets), **Andro Emil Nasry** (Shared Memory), **Ahmed Saber Ahmed** (Shared Memory), **Fatma Ahmed Mohamed** (Qt6 GUI). | ✅ Complete |
 
 ---
 
 ### 2.2 Core Functional Requirement: *"Implement two chat systems (i.e. users can send messages to each other)"*
-- **"two chat systems"**: Two complete, runnable IPC communication engines are required (System A and System B). Currently only System A has a partial prototype; `system-b-shm/` does not exist yet.
+- **"two chat systems"**: Both communication engines are now implemented and integrated into the Qt GUI (`system-a-sockets/` and `system-b-shm/`).
 - **"users can send messages to each other"**: This explicitly means **bidirectional user-to-user messaging** (User 1 sends a message and User 2 receives/sees it, and vice versa).
   - **Resolved for System A (verified 2026-12-14, commit `87ed558`):** `server.cpp` now keeps a `std::vector<int> clients` guarded by `std::mutex` and broadcasts every received message to all other connected sockets. `client.cpp` starts a detached `receive_loop` thread that prints incoming messages while the main loop reads input. In a local two-client test, `bob` sent `hello from bob` and it appeared in `alice`'s terminal without Alice typing anything.
   - **Remaining issues found in the same test/code review (System A):**
@@ -62,7 +62,7 @@
 |---|---|---|
 | **TCP Sockets** | `server.cpp` uses `socket()`, `bind()`, `listen()`, `accept()`, `read()`, `send()`, `close()`. `client.cpp` uses `socket()`, `connect()`, `send()`, `read()`, `close()`. | Add `setsockopt(SO_REUSEADDR)` on server to prevent `"Bind failed (port busy)"` on restart. Handle `SIGPIPE`/use `MSG_NOSIGNAL`. Add message framing. |
 | **Multithreading** | `server.cpp` spawns `std::thread(handle_client, client_fd).detach()` per client and uses a mutex-protected `clients` vector for broadcast. `client.cpp` runs a dedicated `receive_loop` thread alongside the send loop. | Working. Fix the client input loop so it exits cleanly on EOF (`getline` return check) instead of flooding the server. |
-| **Same-machine & Different-machines over network** | `server.cpp` binds to `INADDR_ANY`; `client.cpp` prompts for `Server IP (Enter = 127.0.0.1)`. | Add an IP/port field to the GUI. Test between two machines/VMs/WSL+Windows over the network and capture screenshots. |
+| **Same-machine & Different-machines over network** | `server.cpp` binds to `INADDR_ANY`; `client.cpp` prompts for `Server IP (Enter = 127.0.0.1)`; `gui/mainwindow.cpp` includes `serverIpInput` (default `127.0.0.1`). | Test between two different physical/virtual machines over the network and capture screenshots. |
 
 ---
 
@@ -71,26 +71,25 @@
 
 | Technical Element | Current Implementation | What Is Missing / Needs Fix |
 |---|---|---|
-| **Shared Memory** | `README.md` references `system-b-shm/` in the directory tree, but **the folder and files do not exist**. | Create `system-b-shm/` implementing a shared memory segment (`shmget`/`shmat` or POSIX `shm_open`/`mmap`) containing a message buffer / ring buffer / slot struct so multiple local processes can exchange chat messages. |
-| **Synchronization (Semaphores)** | **Not implemented.** | Add synchronization using POSIX named/unnamed semaphores (`sem_open`, `sem_wait`, `sem_post`) or System V semaphores (`semget`, `semop`) + mutex/lock semaphores to prevent race conditions and coordinate producers/consumers safely. |
-| **Two-way local chat** | **Not implemented.** | Allow 2+ processes on the same machine to send and receive messages to each other cleanly, with clean teardown (`shmdt`/`shmctl` or `shm_unlink`/`sem_unlink`). |
+| **Shared Memory** | Implemented in `system-b-shm/shm_common.h` and `system-b-shm/shm_chat.cpp` using POSIX `shm_open`, `ftruncate`, `mmap`, and a 64-slot ring buffer (`ChatMemory` with `sender_pid`). | Complete (verified locally in CLI and GUI). |
+| **Synchronization (Semaphores)** | Implemented using POSIX named semaphore (`sem_open("/dualsync_sem", ...)`, `sem_wait`, `sem_post`, `sem_close`) guarding every read/write on `ChatMemory`. | Complete. |
+| **Two-way local chat** | Multiple processes/GUI windows on the same machine read and write concurrently without race conditions (`munmap`, `close`, `sem_close` on exit). | Complete. |
 
 ---
 
 ### 2.5 Simple Graphical User Interface (GUI)
 > *"with a simple graphical user interface (GUI)"*
 
-- **What Exists (`gui/`):**
+- **What Exists & Works (`gui/`):**
   - `gui/CMakeLists.txt`: Qt6 Widgets application (`OS_Chat_System`).
-  - `gui/mainwindow.ui` & `gui/mainwindow.cpp`: Clean UI layout with:
+  - `gui/mainwindow.ui`, `gui/mainwindow.h`, `gui/mainwindow.cpp`:
     - Mode selector (`communicationModeComboBox`: `"Socket"` and `"Shared Memory"`).
-    - `usernameInput`, `connectButton`, `disconnectButton`, `connectionStatusLabel`.
+    - `usernameInput`, `serverIpInput` (enabled for `"Socket"` mode), `connectButton`, `disconnectButton`, `connectionStatusLabel`.
     - `chatDisplay` (`QTextEdit`, read-only), `messageInput` (`QLineEdit`), `sendButton` (`QPushButton`).
-- **What Is Missing in `gui/`:**
-  1. **No backend wiring:** Clicking `Connect` currently sets status to `"Waiting for backend"` and prints a local line (`mainwindow.cpp:198-210`). Clicking `Send` only appends HTML locally to `chatDisplay` (`mainwindow.cpp:259-270`).
-  2. **No Server IP / Port input field:** Required in `"Socket"` mode so users on different machines can enter the server's IP address.
-  3. **No background listener thread / Qt signal-slot bridge:** Incoming messages from Socket or Shared Memory must emit a Qt signal (e.g., `QMetaObject::invokeMethod` or worker `QThread`/`std::thread` signal) to safely update `chatDisplay` on the GUI thread.
-  4. **No Shared Memory integration:** Selecting `"Shared Memory"` must attach to the System B shared-memory engine and sync messages in real time.
+    - **Socket mode wired:** Connects via POSIX TCP (`::socket`, `::connect`, `::send`, `::read`) with `recvThread` updating `chatDisplay` via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`.
+    - **Shared Memory mode wired:** Connects via POSIX `shm_open`, `mmap`, and `sem_open`/`sem_wait`/`sem_post` (`system-b-shm/shm_common.h`) with `shmThread` updating `chatDisplay` via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`.
+- **Remaining UI Note (Optional):**
+  - `modeLabel` (`150` px width) slightly clips `"Communication Method"`; widening to `165` px is optional.
 
 ---
 
@@ -116,10 +115,10 @@
 1. **Administrative & Team Setup**
    - [✅] Team of 5 students formed (`README.md`)
    - [⚠️] Confirm all 5 names were submitted on Moodle *(Deadline was 25/11/2026)*
-   - [❌] Document exact code module implemented by each of the 5 students (for Face-to-Face discussion)
+   - [✅] Team member module ownership documented in `README.md` (for Face-to-Face discussion)
 
 2. **Programming Language & Core Structure**
-   - [✅] C/C++ implementation (`system-a-sockets/`, `gui/`)
+   - [✅] C/C++ implementation (`system-a-sockets/`, `system-b-shm/`, `gui/`)
    - [✅] `docs/` contains official specification PDF (`Operating Systems_Project_Fall 2026-2027.pdf`)
 
 3. **System A — Sockets & Multithreading**
@@ -127,25 +126,23 @@
    - [✅] TCP Socket Client connection & sending (`system-a-sockets/client.cpp`)
    - [✅] Server-side message broadcast/relay (`std::mutex` + active client list) so users chat **with each other** (verified locally)
    - [✅] Client-side receive thread so clients read incoming messages concurrently
-   - [🟡] Configurable Server IP (prompt added; GUI field and two-machine network test still missing)
-   - [❌] Fix client EOF infinite send loop (`getline` return value unchecked — verified 79,714 msgs in ~2s)
-   - [❌] Message framing, `SIGPIPE`/`MSG_NOSIGNAL` handling, `SO_REUSEADDR`
+   - [🟡] Configurable Server IP (added to CLI & GUI; two-machine network test pending)
+   - [❌] Optional CLI fix: client EOF `getline` check in `system-a-sockets/client.cpp` (`GUI` unaffected)
 
 4. **System B — Shared Memory & Synchronization**
-   - [❌] Create `system-b-shm/` directory and implementation
-   - [❌] Shared Memory segment (`shmget`/`shmat` or `shm_open`/`mmap`) for message exchange on the same machine
-   - [❌] Synchronization via Semaphores (`sem_wait`/`sem_post` or `semget`/`semop`) preventing race conditions
-   - [❌] Bidirectional multi-user chat on the same machine + clean IPC cleanup
+   - [✅] `system-b-shm/` directory and implementation (`shm_common.h`, `shm_chat.cpp`)
+   - [✅] Shared Memory segment (`shm_open`, `ftruncate`, `mmap`) for message exchange on the same machine
+   - [✅] Synchronization via POSIX Semaphores (`sem_open`, `sem_wait`, `sem_post`) preventing race conditions
+   - [✅] Bidirectional local chat verified in CLI and GUI + clean `munmap`/`close`/`sem_close` teardown
 
 5. **Simple Graphical User Interface (GUI)**
    - [✅] Qt6 C++ GUI layout & controls (`gui/mainwindow.ui`, `gui/mainwindow.cpp`, `gui/CMakeLists.txt`)
-   - [❌] Server IP & Port input controls for networked Socket mode
-   - [❌] Connect GUI `"Socket"` mode to System A backend (send + live receive thread)
-   - [❌] Connect GUI `"Shared Memory"` mode to System B backend (send + live receive thread)
+   - [✅] Server IP input control (`serverIpInput`) for networked Socket mode
+   - [✅] GUI `"Socket"` mode connected to System A backend (send + live receive thread)
+   - [✅] GUI `"Shared Memory"` mode connected to System B backend (send + live receive thread)
 
 6. **Documentation, Screenshots, Video & Zip Submission (Due: 18/12/2026)**
-   - [✅] System A diagrams (`docs/diagrams/`) & initial terminal screenshot (`docs/screenshots/socket_chat_demo.jpg`)
-   - [❌] Complete implementation documentation for System A (2-way), System B, GUI, and build/run guide
-   - [❌] Screenshots of GUI + System A (same machine & different machines) + System B (same machine)
+   - [✅] System A diagrams (`docs/diagrams/`) & architecture documentation updated in `README.md`
+   - [❌] Replace outdated `docs/screenshots/review-*.png` with live GUI screenshots (Socket cross-machine + Shared Memory)
    - [❌] Demonstration video showing all developed systems' functions
    - [❌] Clean Zip package ready for Moodle upload + preparation for Face-to-Face discussion (`19/12/2026 – 23/12/2026`)

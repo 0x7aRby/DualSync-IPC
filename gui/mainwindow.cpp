@@ -10,9 +10,14 @@
 #include <QStringList>
 
 #include <cstring>
+#include <cstdio>
+#include <chrono>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -42,8 +47,8 @@ MainWindow::MainWindow(QWidget *parent)
     QWidget *central = ui->centralwidget;
 
     ui->titleLabel->setGeometry(20, 15, 400, 40);
-    ui->modeLabel->setGeometry(20, 65, 150, 30);
-    ui->communicationModeComboBox->setGeometry(180, 65, 180, 32);
+    ui->modeLabel->setGeometry(40, 65, 175, 30);
+    ui->communicationModeComboBox->setGeometry(220, 65, 180, 32);
     ui->connectionStatusLabel->setGeometry(600, 65, 180, 30);
 
     usernameInput = new QLineEdit(central);
@@ -51,7 +56,6 @@ MainWindow::MainWindow(QWidget *parent)
     usernameInput->setGeometry(20, 110, 250, 35);
     usernameInput->setPlaceholderText("Enter your username");
 
-    // خانة IP السيرفر (تستخدم في وضع Socket فقط)
     serverIpInput = new QLineEdit(central);
     serverIpInput->setObjectName("serverIpInput");
     serverIpInput->setGeometry(285, 110, 270, 35);
@@ -92,7 +96,6 @@ MainWindow::MainWindow(QWidget *parent)
         QPushButton#disconnectButton:hover { background-color: #B91C1C; }
     )");
 
-    // إظهار/تفعيل خانة IP في وضع Socket فقط
     connect(ui->communicationModeComboBox, &QComboBox::currentTextChanged, this, [this](const QString &mode) {
         serverIpInput->setEnabled(mode == "Socket");
     });
@@ -106,92 +109,157 @@ MainWindow::MainWindow(QWidget *parent)
         }
 
         QString mode = ui->communicationModeComboBox->currentText();
-        if (mode != "Socket") {
-            QMessageBox::information(this, "Coming Next", "Shared Memory mode will be connected in the next step.");
-            return;
+
+        if (mode == "Socket") {
+            QString ip = serverIpInput->text().trimmed();
+            if (ip.isEmpty()) ip = "127.0.0.1";
+
+            int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                QMessageBox::critical(this, "Error", "Failed to create socket.");
+                return;
+            }
+
+            sockaddr_in servAddr{};
+            servAddr.sin_family = AF_INET;
+            servAddr.sin_port = htons(8080);
+            if (::inet_pton(AF_INET, ip.toUtf8().constData(), &servAddr.sin_addr) <= 0) {
+                ::close(fd);
+                QMessageBox::warning(this, "Invalid IP", "Please enter a valid IPv4 address.");
+                return;
+            }
+
+            if (::connect(fd, (sockaddr*)&servAddr, sizeof(servAddr)) < 0) {
+                ::close(fd);
+                QMessageBox::warning(this, "Connection Failed", "Could not connect to server at " + ip + ":8080");
+                return;
+            }
+
+            sockFd = fd;
+            socketRunning = true;
+
+            ui->chatDisplay->append(
+                "<span style='color:#64748B;'>Connected as " + username.toHtmlEscaped() +
+                " | Method: Socket (" + ip.toHtmlEscaped() + ":8080)</span>"
+            );
+
+            recvThread = std::thread([this, fd]() {
+                char buffer[1024];
+                while (socketRunning) {
+                    memset(buffer, 0, sizeof(buffer));
+                    int bytes = ::read(fd, buffer, sizeof(buffer) - 1);
+                    if (bytes <= 0) {
+                        if (socketRunning) {
+                            QMetaObject::invokeMethod(this, [this]() {
+                                stopSocket();
+                                resetUiDisconnected();
+                                ui->chatDisplay->append("<span style='color:#DC2626;'>Server disconnected</span>");
+                            }, Qt::QueuedConnection);
+                        }
+                        break;
+                    }
+
+                    QString incoming = QString::fromUtf8(buffer, bytes);
+                    QMetaObject::invokeMethod(this, [this, incoming]() {
+                        appendIncomingMessage(incoming);
+                    }, Qt::QueuedConnection);
+                }
+            });
+        } else {
+            // وضع Shared Memory (System B)
+            sem_t *sem = sem_open(SEM_NAME, O_CREAT, 0666, 1);
+            if (sem == SEM_FAILED) {
+                QMessageBox::critical(this, "Error", "Failed to open semaphore.");
+                return;
+            }
+
+            sem_wait(sem);
+
+            bool created = false;
+            int fd = shm_open(SHM_NAME, O_CREAT | O_EXCL | O_RDWR, 0666);
+            if (fd >= 0) {
+                created = true;
+                ftruncate(fd, sizeof(ChatMemory));
+            } else {
+                fd = shm_open(SHM_NAME, O_RDWR, 0666);
+            }
+
+            if (fd < 0) {
+                sem_post(sem);
+                sem_close(sem);
+                QMessageBox::critical(this, "Error", "Failed to open shared memory.");
+                return;
+            }
+
+            ChatMemory *ptr = (ChatMemory*)mmap(nullptr, sizeof(ChatMemory),
+                                                PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (ptr == MAP_FAILED) {
+                sem_post(sem);
+                ::close(fd);
+                sem_close(sem);
+                QMessageBox::critical(this, "Error", "Failed to map shared memory.");
+                return;
+            }
+
+            if (created) {
+                memset(ptr, 0, sizeof(ChatMemory));
+            }
+
+            int lastSeen = ptr->count;
+            sem_post(sem);
+
+            shmFd = fd;
+            shmPtr = ptr;
+            shmSem = sem;
+            shmRunning = true;
+
+            ui->chatDisplay->append(
+                "<span style='color:#64748B;'>Connected as " + username.toHtmlEscaped() +
+                " | Method: Shared Memory</span>"
+            );
+
+            pid_t myPid = ::getpid();
+            shmThread = std::thread([this, lastSeen, myPid]() mutable {
+                while (shmRunning) {
+                    sem_wait(shmSem);
+                    while (lastSeen < shmPtr->count) {
+                        int idx = lastSeen % MAX_MESSAGES;
+                        if (shmPtr->messages[idx].sender_pid != myPid) {
+                            QString incoming = QString::fromUtf8(shmPtr->messages[idx].text);
+                            QMetaObject::invokeMethod(this, [this, incoming]() {
+                                appendIncomingMessage(incoming);
+                            }, Qt::QueuedConnection);
+                        }
+                        lastSeen++;
+                    }
+                    sem_post(shmSem);
+
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            });
         }
-
-        QString ip = serverIpInput->text().trimmed();
-        if (ip.isEmpty()) ip = "127.0.0.1";
-
-        // 1) إنشاء Socket والاتصال بالسيرفر على بورت 8080
-        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd < 0) {
-            QMessageBox::critical(this, "Error", "Failed to create socket.");
-            return;
-        }
-
-        sockaddr_in servAddr{};
-        servAddr.sin_family = AF_INET;
-        servAddr.sin_port = htons(8080);
-        if (::inet_pton(AF_INET, ip.toUtf8().constData(), &servAddr.sin_addr) <= 0) {
-            ::close(fd);
-            QMessageBox::warning(this, "Invalid IP", "Please enter a valid IPv4 address.");
-            return;
-        }
-
-        if (::connect(fd, (sockaddr*)&servAddr, sizeof(servAddr)) < 0) {
-            ::close(fd);
-            QMessageBox::warning(this, "Connection Failed", "Could not connect to server at " + ip + ":8080");
-            return;
-        }
-
-        sockFd = fd;
-        socketRunning = true;
 
         ui->connectionStatusLabel->setText("Connected");
         ui->connectionStatusLabel->setStyleSheet("color: #16A34A; font-weight: bold;");
-        ui->chatDisplay->append(
-            "<span style='color:#64748B;'>Connected as " + username.toHtmlEscaped() +
-            " | Server: " + ip.toHtmlEscaped() + ":8080</span>"
-        );
 
         connectButton->setEnabled(false);
         disconnectButton->setEnabled(true);
         usernameInput->setEnabled(false);
         serverIpInput->setEnabled(false);
         ui->communicationModeComboBox->setEnabled(false);
-
-        // 2) Thread استقبال الرسائل وإرسالها لواجهة Qt عبر QueuedConnection
-        recvThread = std::thread([this, fd]() {
-            char buffer[1024];
-            while (socketRunning) {
-                memset(buffer, 0, sizeof(buffer));
-                int bytes = ::read(fd, buffer, sizeof(buffer) - 1);
-                if (bytes <= 0) {
-                    if (socketRunning) {
-                        QMetaObject::invokeMethod(this, [this]() {
-                            stopSocket();
-                            resetUiDisconnected();
-                            ui->chatDisplay->append("<span style='color:#DC2626;'>Server disconnected</span>");
-                        }, Qt::QueuedConnection);
-                    }
-                    break;
-                }
-
-                QString incoming = QString::fromUtf8(buffer, bytes);
-                QMetaObject::invokeMethod(this, [this, incoming]() {
-                    QString time = QDateTime::currentDateTime().toString("hh:mm");
-                    ui->chatDisplay->append(
-                        "<p style='margin:8px 0;'>"
-                        "<span style='color:#0F172A;'>" + incoming.toHtmlEscaped() + "</span>"
-                        "<span style='color:#94A3B8; font-size:11px;'> (" + time + ")</span></p>"
-                    );
-                }, Qt::QueuedConnection);
-            }
-        });
     });
 
     // زر Disconnect
     connect(disconnectButton, &QPushButton::clicked, this, [this]() {
         stopSocket();
+        stopSharedMemory();
         resetUiDisconnected();
         ui->chatDisplay->append("<span style='color:#DC2626;'>Disconnected</span>");
     });
 
     // زر Send
     connect(ui->sendButton, &QPushButton::clicked, this, [this]() {
-        if (sockFd < 0) {
+        if (sockFd < 0 && !shmPtr) {
             QMessageBox::warning(this, "Not Connected", "Please connect before sending messages.");
             return;
         }
@@ -201,7 +269,17 @@ MainWindow::MainWindow(QWidget *parent)
 
         QString username = usernameInput->text().trimmed();
         QByteArray payload = (username + ": " + message).toUtf8();
-        ::send(sockFd, payload.constData(), payload.size(), 0);
+
+        if (sockFd >= 0) {
+            ::send(sockFd, payload.constData(), payload.size(), 0);
+        } else if (shmPtr) {
+            sem_wait(shmSem);
+            int idx = shmPtr->count % MAX_MESSAGES;
+            shmPtr->messages[idx].sender_pid = ::getpid();
+            snprintf(shmPtr->messages[idx].text, MSG_SIZE, "%s", payload.constData());
+            shmPtr->count++;
+            sem_post(shmSem);
+        }
 
         QString time = QDateTime::currentDateTime().toString("hh:mm");
         ui->chatDisplay->append(
@@ -217,6 +295,16 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->messageInput, &QLineEdit::returnPressed, ui->sendButton, &QPushButton::click);
 }
 
+void MainWindow::appendIncomingMessage(const QString &incoming)
+{
+    QString time = QDateTime::currentDateTime().toString("hh:mm");
+    ui->chatDisplay->append(
+        "<p style='margin:8px 0;'>"
+        "<span style='color:#0F172A;'>" + incoming.toHtmlEscaped() + "</span>"
+        "<span style='color:#94A3B8; font-size:11px;'> (" + time + ")</span></p>"
+    );
+}
+
 void MainWindow::stopSocket()
 {
     socketRunning = false;
@@ -227,6 +315,26 @@ void MainWindow::stopSocket()
     }
     if (recvThread.joinable()) {
         recvThread.join();
+    }
+}
+
+void MainWindow::stopSharedMemory()
+{
+    shmRunning = false;
+    if (shmThread.joinable()) {
+        shmThread.join();
+    }
+    if (shmPtr) {
+        munmap(shmPtr, sizeof(ChatMemory));
+        shmPtr = nullptr;
+    }
+    if (shmFd >= 0) {
+        ::close(shmFd);
+        shmFd = -1;
+    }
+    if (shmSem) {
+        sem_close(shmSem);
+        shmSem = nullptr;
     }
 }
 
@@ -244,5 +352,6 @@ void MainWindow::resetUiDisconnected()
 MainWindow::~MainWindow()
 {
     stopSocket();
+    stopSharedMemory();
     delete ui;
 }
