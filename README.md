@@ -2,7 +2,7 @@
 
 > A C++ operating systems project exploring networked and local chat.
 
-[Course brief (PDF)](docs/Operating%20Systems_Project_Fall%202026-2027.pdf) · [مراجعة المتطلبات بالعربي](docs/requirements-review.ar.md) · [فهرس الإنجاز](docs/requirements-review.ar.md#checklist)
+[Course brief (PDF)](docs/Operating%20Systems_Project_Fall%202026-2027.pdf) · [Demo video (3:46)](docs/video/DualSync-IPC_Demo.mp4) · [مراجعة المتطلبات بالعربي](docs/requirements-review.ar.md) · [فهرس الإنجاز](docs/requirements-review.ar.md#checklist)
 
 ---
 
@@ -51,12 +51,26 @@ In the current Linux implementation:
 
 ## 📸 Live Demonstrations
 
-### System A terminal demo
-Multiple TCP clients (`Client 1`, `Client 2`) concurrently send messages to the multi-threaded server running on `127.0.0.1:8080`:
+### 🎬 Demo video
 
-<p align="center">
-  <img src="docs/screenshots/socket_chat_demo.jpg" alt="DualSync System A Terminal Sockets Demo" width="95%" />
-</p>
+[![Play the DualSync-IPC demo](docs/video/thumbnail.png)](docs/video/DualSync-IPC_Demo.mp4)
+
+**3:46 · 1920×1080 · 30 fps · English narration · 51 caption cues**
+
+The video walks through both engines in 11 scenes: title and roadmap, animated architecture diagrams, real captured CLI and Qt6 GUI two-way sessions for **System A** and **System B**, engineering hardening, and run instructions. The chat demos use the team's first names with casual American English chat slang (`hru`, `wbu?`, `ngl`, `fr`, `cya`); the voiceover and [SRT](docs/video/DualSync-IPC_Demo.srt) use clear English. See the [production notes](docs/video/README.md) for what is real capture, what is explanatory animation, and the remaining LAN-test caveat.
+
+[Watch / download MP4](docs/video/DualSync-IPC_Demo.mp4) · [Storyboard](docs/video/STORYBOARD.md) · [Narration script](docs/video/NARRATION.md) · [SRT subtitles](docs/video/DualSync-IPC_Demo.srt) · [Production notes](docs/video/README.md)
+
+### 📷 Screenshot previews
+
+The four preview slides below are composed from **real captured sessions** of the compiled binaries (GUI frames come from the actual Qt6 windows; the chat demos use the team members' first names as usernames). The static slides lay the captures out on one canvas for readability.
+
+| System A — Sockets + Multithreading | System B — Shared Memory + Semaphores |
+|---|---|
+| <a href="docs/screenshots/socket_cli_demo.png"><img src="docs/screenshots/socket_cli_demo.png" alt="System A CLI socket chat: server with Harby and Ali connected" width="100%" /></a><br><sub><b>CLI:</b> server + two clients exchanging messages</sub> | <a href="docs/screenshots/shm_cli_demo.png"><img src="docs/screenshots/shm_cli_demo.png" alt="System B CLI shared-memory chat: Andro and Saber" width="100%" /></a><br><sub><b>CLI:</b> two processes, no server</sub> |
+| <a href="docs/screenshots/socket_gui_two_way.png"><img src="docs/screenshots/socket_gui_two_way.png" alt="System A Qt6 GUI: Harby and Fatma in two-way Socket-mode chat" width="100%" /></a><br><sub><b>GUI:</b> two real Qt6 windows in Socket mode (Harby ↔ Fatma)</sub> | <a href="docs/screenshots/shm_gui_two_way.png"><img src="docs/screenshots/shm_gui_two_way.png" alt="System B Qt6 GUI: Andro and Fatma in two-way Shared Memory chat" width="100%" /></a><br><sub><b>GUI:</b> two real Qt6 windows in Shared Memory mode (Andro ↔ Fatma)</sub> |
+
+Earlier captures (`review-socket.png`, `review-shared-memory.png`, `socket_chat_demo.jpg`) are kept under [`docs/screenshots/archive/`](docs/screenshots/archive/). Same-machine runs are verified; the two-machine LAN test is still pending.
 
 ---
 
@@ -69,9 +83,11 @@ DualSync-IPC/
 └── docs/
     ├── Operating Systems_Project_Fall 2026-2027.pdf
     ├── REQUIREMENTS_AND_GAP_ANALYSIS.md  # English requirements audit and gap list
-    ├── requirements-review.ar.md  # Arabic review and checklist
+    ├── requirements-review.ar.md         # Arabic review and checklist
     ├── diagrams/                  # Architecture and socket lifecycles
-    └── screenshots/               # Terminal demo and GUI test captures
+    ├── presentation/              # English presentation deck (PDF + slide PNGs)
+    ├── screenshots/               # Live CLI + GUI preview slides (archive/ holds superseded captures)
+    └── video/                     # 3:46 demo MP4 (English narration), SRT, storyboard, narration, thumbnail, notes
 ```
 
 ---

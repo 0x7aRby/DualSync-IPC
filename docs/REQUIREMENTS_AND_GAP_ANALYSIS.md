@@ -2,7 +2,7 @@
 
 > **Source Document:** [`docs/Operating Systems_Project_Fall 2026-2027.pdf`](./Operating%20Systems_Project_Fall%202026-2027.pdf)  
 > **Project:** DualSync-IPC (`Operating Systems` — Fall 2026–2027)  
-> **Audit Date:** 2026-12-15 (Submission Deadline: **Friday, 18/12/2026 at 11:59 PM**)
+> **Audit Date:** 2026-12-16 (Submission Deadline: **Friday, 18/12/2026 at 11:59 PM**)
 
 ---
 
@@ -74,7 +74,7 @@
 |---|---|---|
 | **Shared Memory** | Implemented in `system-b-shm/shm_common.h` and `system-b-shm/shm_chat.cpp` using POSIX `shm_open`, `ftruncate`, `mmap`, and a 64-slot ring buffer (`ChatMemory` with `sender_pid`). | Complete (verified locally in CLI and GUI). |
 | **Synchronization (Semaphores)** | Implemented using POSIX named semaphore (`sem_open("/dualsync_sem", ...)`, `sem_timedwait`/`sem_post` helpers in `shm_common.h`) guarding every read/write on `ChatMemory`. A stale lock left by a dead process is recovered after a 3-second timeout instead of blocking forever. | Complete (verified stale-lock recovery). |
-| **Two-way local chat** | Multiple processes/GUI windows on the same machine read and write concurrently without race conditions. `active_users` tracks attached processes; the last one out unlinks the shared memory and semaphore (`shm_unlink`/`sem_unlink`). Verified two-way exchange between two CLI processes and a clean `/dev/shm`. | Complete (GUI two-window capture pending). |
+| **Two-way local chat** | Multiple processes/GUI windows on the same machine read and write concurrently without race conditions. `active_users` tracks attached processes; the last one out unlinks the shared memory and semaphore (`shm_unlink`/`sem_unlink`). Verified two-way exchange between two CLI processes and, on 2026-12-16, between two real Qt6 windows captured offscreen, with a clean `/dev/shm`. | Complete. |
 
 ---
 
@@ -96,16 +96,21 @@
 
 ### 2.6 Moodle Submission Deliverables (Due: Friday, 18/12/2026 at 11:59 PM)
 1. **Project source code (in Zip):**
-   - Must include clean, compilable C/C++ source code for System A, System B, and GUI (without leftover temp files like `.tmp_extract.py`, `.tmp_streams.bin`, or `:Zone.Identifier` metadata files).
+   - Clean, compilable C/C++ source for System A, System B, and the Qt6 GUI. The submission archive excludes `.git`, build output, compiled `*.out` binaries, logs, and `:Zone.Identifier` metadata files.
 2. **Project documentation (implementation details + screenshots):**
-   - Exists partially: `README.md`, `docs/diagrams/system_a_workflow.png`, `docs/diagrams/tcp-udp-socket-lifecycle.png`, `docs/screenshots/socket_chat_demo.jpg`.
-   - Missing:
-     - Full technical documentation covering **System A**, **System B**, and **GUI** (system calls, thread/semaphore design, data structures, build & run steps, and team member contributions).
-     - Screenshots showing:
-       - System A two-way chat on the same machine AND across two different machines over the network (CLI + GUI).
-       - System B shared-memory chat on the same machine (CLI + GUI).
+   - `README.md` (architecture, build/run steps, team roles), `docs/REQUIREMENTS_AND_GAP_ANALYSIS.md`, Arabic review `docs/requirements-review.ar.md`, architecture diagrams under `docs/diagrams/`, and the English presentation deck `docs/presentation/DualSync-IPC_Presentation.pdf`.
+   - Four live preview slides in `docs/screenshots/` composed from real captured runs:
+     - `socket_cli_demo.png` — System A CLI (server + two clients).
+     - `socket_gui_two_way.png` — System A Qt6 GUI in two Socket-mode windows.
+     - `shm_cli_demo.png` — System B CLI (two processes, no server).
+     - `shm_gui_two_way.png` — System B Qt6 GUI in two Shared Memory windows.
+   - Superseded captures (`review-socket.png`, `review-shared-memory.png`, `socket_chat_demo.jpg`) are retained under `docs/screenshots/archive/`.
+   - **Still pending:** a live cross-machine LAN screenshot from two different physical/virtual machines.
 3. **Demonstration video:**
-   - Not created yet. Needs to demonstrate both chat systems working end-to-end via the GUI (and network communication across machines for Sockets).
+   - Complete: `docs/video/DualSync-IPC_Demo.mp4` — 3:46.5, 1920×1080, 30 fps, clear English narration, 51 burned-in English caption cues, original synthesized score. Demo chats use the team members' first names with casual American English chat slang/abbreviations (`hru`, `wbu?`, `ngl`, `fr`, `cya`).
+   - Covers both architectures, real captured CLI + Qt6 GUI two-way sessions for System A and System B, engineering hardening, and run instructions.
+   - Companion files: `docs/video/README.md` (production notes and limitations), `STORYBOARD.md`, `NARRATION.md`, `DualSync-IPC_Demo.srt`, `thumbnail.png`.
+   - The video shows same-machine runs only and explicitly notes that the two-machine LAN test was not performed.
 
 ---
 
@@ -144,7 +149,9 @@
    - [✅] GUI `"Shared Memory"` mode connected to System B backend (send + live receive thread)
 
 6. **Documentation, Screenshots, Video & Zip Submission (Due: 18/12/2026)**
-   - [✅] System A diagrams (`docs/diagrams/`) & architecture documentation updated in `README.md`
-   - [❌] Replace outdated `docs/screenshots/review-*.png` with live GUI screenshots (Socket cross-machine + Shared Memory)
-   - [❌] Demonstration video showing all developed systems' functions
-   - [❌] Clean Zip package ready for Moodle upload + preparation for Face-to-Face discussion (`19/12/2026 – 23/12/2026`)
+   - [✅] System A and System B diagrams & architecture documentation updated in `README.md`
+   - [✅] Live CLI + GUI preview slides in `docs/screenshots/` generated from real captures; superseded captures moved to `docs/screenshots/archive/` (cross-machine LAN screenshot remains pending and is tracked above)
+   - [✅] English presentation deck (`docs/presentation/DualSync-IPC_Presentation.pdf`, 7 slides)
+   - [✅] Demonstration video — `docs/video/DualSync-IPC_Demo.mp4` (3:46.5, 1080p, English narration, 51 cues) with SRT, storyboard, narration, and production notes
+   - [✅] Clean ZIP package built from the repository and verified by extracting and rebuilding the sources in a clean directory + preparation for Face-to-Face discussion (`19/12/2026 – 23/12/2026`)
+   - [❓] Upload the ZIP to Moodle before 18/12/2026 11:59 PM (team action)

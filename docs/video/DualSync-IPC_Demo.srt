@@ -1,0 +1,204 @@
+1
+00:00:00,600 --> 00:00:05,829
+Welcome to DualSync-IPC: a C++17 and Qt6 chat suite
+
+2
+00:00:05,876 --> 00:00:09,491
+Built around two classic inter-process communication engines
+
+3
+00:00:09,538 --> 00:00:12,486
+Multi-threaded TCP sockets across the network
+
+4
+00:00:12,548 --> 00:00:15,884
+POSIX shared memory and semaphores on one machine
+
+5
+00:00:17,567 --> 00:00:22,549
+We'll exercise the networked engine from the command line and Qt6
+
+6
+00:00:22,625 --> 00:00:25,571
+Then we'll do the same with shared memory
+
+7
+00:00:25,659 --> 00:00:30,022
+And review the engineering details that keep both engines reliable
+
+8
+00:00:32,067 --> 00:00:35,310
+System A is a multi-threaded TCP server
+
+9
+00:00:35,385 --> 00:00:39,430
+A master accept loop listens on port 8080
+
+10
+00:00:39,505 --> 00:00:41,854
+It spawns a dedicated worker thread for every client
+
+11
+00:00:41,928 --> 00:00:45,452
+Connected sockets live in a mutex-protected list
+
+12
+00:00:45,526 --> 00:00:50,429
+Each worker broadcasts complete, newline-framed messages to other clients
+
+13
+00:00:52,167 --> 00:00:56,994
+Live now: the server, with Harby and Ali as separate client processes
+
+14
+00:00:57,060 --> 00:01:00,652
+Harby sends a greeting, and the server relays it to Ali
+
+15
+00:01:00,718 --> 00:01:03,453
+Ali replies, and Harby receives it instantly
+
+16
+00:01:03,519 --> 00:01:08,479
+A third message confirms two-way delivery; both clients exit cleanly
+
+17
+00:01:15,967 --> 00:01:18,948
+The same engine runs inside the Qt6 interface
+
+18
+00:01:19,027 --> 00:01:22,463
+Both windows connect to the local server in Socket mode
+
+19
+00:01:22,542 --> 00:01:25,840
+Harby types and sends while a background receive thread runs
+
+20
+00:01:25,938 --> 00:01:29,651
+A queued connection delivers the message to Fatma
+
+21
+00:01:29,730 --> 00:01:33,343
+Fatma replies, and Harby sees it right away
+
+22
+00:01:33,422 --> 00:01:35,515
+The interface stays responsive throughout
+
+23
+00:01:41,600 --> 00:01:47,034
+System B uses POSIX shared memory for processes on one machine
+
+24
+00:01:47,122 --> 00:01:52,600
+Both processes map the same region: a 64-slot message ring buffer
+
+25
+00:01:52,689 --> 00:01:55,661
+A named semaphore guards every read and write
+
+26
+00:01:55,750 --> 00:01:58,921
+So only one process enters the critical section at a time
+
+27
+00:01:59,010 --> 00:02:03,445
+Each slot stores the sender PID, so processes skip their own messages
+
+28
+00:02:05,233 --> 00:02:10,228
+Two terminal processes use shared memory chat with no server
+
+29
+00:02:10,296 --> 00:02:14,401
+Andro writes a message; Saber reads it straight from RAM
+
+30
+00:02:14,469 --> 00:02:16,779
+Saber replies, and Andro receives it
+
+31
+00:02:16,847 --> 00:02:20,405
+The last process to exit removes the segment and semaphore
+
+32
+00:02:20,473 --> 00:02:22,166
+Leaving the system clean
+
+33
+00:02:27,233 --> 00:02:30,642
+Switching the same Qt6 window to Shared Memory mode
+
+34
+00:02:30,721 --> 00:02:34,347
+uses the same segment and semaphore as the CLI tool
+
+35
+00:02:34,426 --> 00:02:38,564
+Andro and Fatma connect, exchange messages, and disconnect
+
+36
+00:02:38,643 --> 00:02:40,298
+Both windows stay responsive
+
+37
+00:02:40,377 --> 00:02:44,022
+New messages appear on the next 50-millisecond poll
+
+38
+00:02:44,101 --> 00:02:46,741
+The last window out cleans up the shared objects
+
+39
+00:02:53,767 --> 00:02:56,092
+The implementation also handles edge cases
+
+40
+00:02:56,187 --> 00:03:02,570
+Newline framing keeps partial network reads from splitting or merging messages
+
+41
+00:03:02,665 --> 00:03:07,624
+The server ignores SIGPIPE and reuses its address for fast restarts
+
+42
+00:03:07,719 --> 00:03:12,916
+A lock left by a dead process is recovered after a short timeout
+
+43
+00:03:13,011 --> 00:03:15,241
+The last user removes the shared kernel objects
+
+44
+00:03:15,336 --> 00:03:17,258
+Each behavior was verified locally
+
+45
+00:03:18,933 --> 00:03:22,272
+To run across machines, start the server on one computer
+
+46
+00:03:22,322 --> 00:03:26,640
+Then point the client or Qt6 interface to that computer's IP address
+
+47
+00:03:26,690 --> 00:03:31,297
+On one computer, Shared Memory needs no server or network
+
+48
+00:03:32,933 --> 00:03:38,845
+DualSync-IPC was built by our five-member team at Egyptian E-Learning University
+
+49
+00:03:38,896 --> 00:03:42,131
+Supervised by Dr. Wafaa Samy and Eng. Diaa Eldin Yahya
+
+50
+00:03:42,194 --> 00:03:44,224
+Two engines, one interface
+
+51
+00:03:44,275 --> 00:03:45,492
+Thanks for watching
+
